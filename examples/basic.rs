@@ -48,19 +48,21 @@ fn run_tournament(
 }
 
 fn main() {
-    let teams = vec![
-        "Brazil",
-        "France",
-        "Argentina",
-        "Germany",
-        "Spain",
-        "Portugal",
-        "England",
-        "Netherlands",
-    ];
-    run_tournament("World Cup (power of two)", teams, Box::new(LexicographicResolver));
+    run_tournament(
+        "Basic power-of-two bracket",
+        vec![
+            "Brazil",
+            "France",
+            "Argentina",
+            "Germany",
+            "Spain",
+            "Portugal",
+            "England",
+            "Netherlands",
+        ],
+        Box::new(LexicographicResolver),
+    );
 
-    // 6 teams: bracket of 8, top 2 seeds get byes.
     run_tournament(
         "Odd-sized bracket (6 teams)",
         vec!["A", "B", "C", "D", "E", "F"],
