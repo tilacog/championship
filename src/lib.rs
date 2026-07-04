@@ -90,16 +90,78 @@ impl<P> Championship<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    struct AlwaysFirst;
+    impl MatchResolver<&str> for AlwaysFirst {
+        fn resolve(&self, _first: &&str, _second: &&str) -> bool {
+            true
+        }
+    }
+
+    struct AlwaysSecond;
+    impl MatchResolver<&str> for AlwaysSecond {
+        fn resolve(&self, _first: &&str, _second: &&str) -> bool {
+            false
+        }
+    }
+
+    struct Alternating {
+        next: Cell<u8>,
+    }
+    impl Alternating {
+        fn new(start: u8) -> Self {
+            Self {
+                next: Cell::new(start),
+            }
+        }
+    }
+    impl MatchResolver<&str> for Alternating {
+        fn resolve(&self, _first: &&str, _second: &&str) -> bool {
+            let bit = self.next.get();
+            self.next.set(1 - bit);
+            bit == 0
+        }
+    }
+
+    struct SeedAware;
+    impl MatchResolver<u32> for SeedAware {
+        fn resolve(&self, first: &u32, second: &u32) -> bool {
+            // lower seed wins
+            first < second
+        }
+    }
+
+    #[test]
+    fn rejects_too_few_participants() {
+        let result = std::panic::catch_unwind(|| {
+            Championship::new(vec!["only"], Box::new(AlwaysFirst))
+        });
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn rejects_unbalanced_bracket() {
+        let result = std::panic::catch_unwind(|| {
+            Championship::new(vec!["a", "b", "c"], Box::new(AlwaysFirst))
+        });
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn smallest_tournament_produces_champion() {
+        let mut cup = Championship::new(vec!["A", "B"], Box::new(AlwaysSecond));
+        let m = cup.advance().unwrap();
+        assert_eq!(m.winner, &"B");
+        assert_eq!(m.loser, &"A");
+        assert_eq!(m.round_name, Some("Final"));
+        assert!(cup.is_finished());
+        assert_eq!(cup.winner(), Some(&"B"));
+        assert!(cup.advance().is_none());
+    }
 
     #[test]
     fn four_team_tournament_produces_champion() {
-        struct AlwaysSecond;
-        impl MatchResolver<&str> for AlwaysSecond {
-            fn resolve(&self, _first: &&str, _second: &&str) -> bool {
-                false
-            }
-        }
-
         let mut cup = Championship::new(
             vec!["Brazil", "France", "Argentina", "Germany"],
             Box::new(AlwaysSecond),
@@ -130,14 +192,34 @@ mod tests {
     }
 
     #[test]
-    fn resolver_true_favors_first() {
-        struct AlwaysFirst;
-        impl MatchResolver<&str> for AlwaysFirst {
-            fn resolve(&self, _first: &&str, _second: &&str) -> bool {
-                true
-            }
+    fn eight_team_tournament_has_expected_round_names() {
+        let mut cup = Championship::new(
+            vec!["A", "B", "C", "D", "E", "F", "G", "H"],
+            Box::new(AlwaysFirst),
+        );
+
+        let mut seen = Vec::new();
+        while let Some(m) = cup.advance() {
+            seen.push(m.round_name);
         }
 
+        assert_eq!(
+            seen,
+            vec![
+                Some("Quarter-finals"),
+                Some("Quarter-finals"),
+                Some("Quarter-finals"),
+                Some("Quarter-finals"),
+                Some("Semi-finals"),
+                Some("Semi-finals"),
+                Some("Final"),
+            ]
+        );
+        assert_eq!(cup.winner(), Some(&"A"));
+    }
+
+    #[test]
+    fn resolver_true_favors_first() {
         let mut cup = Championship::new(vec!["A", "B"], Box::new(AlwaysFirst));
         let m = cup.advance().unwrap();
         assert_eq!(m.winner, &"A");
@@ -146,16 +228,99 @@ mod tests {
 
     #[test]
     fn resolver_false_favors_second() {
-        struct AlwaysSecond;
-        impl MatchResolver<&str> for AlwaysSecond {
-            fn resolve(&self, _first: &&str, _second: &&str) -> bool {
-                false
-            }
-        }
-
         let mut cup = Championship::new(vec!["A", "B"], Box::new(AlwaysSecond));
         let m = cup.advance().unwrap();
         assert_eq!(m.winner, &"B");
         assert_eq!(m.loser, &"A");
+    }
+
+    #[test]
+    fn alternating_resolver_drives_bracket() {
+        // 1st match: first wins, 2nd: second wins, 3rd: first wins, 4th: second wins
+        // Bracket: A B C D with alternating bits produces A vs D final, A wins.
+        let mut cup = Championship::new(
+            vec!["A", "B", "C", "D"],
+            Box::new(Alternating::new(0)),
+        );
+
+        let m1 = cup.advance().unwrap();
+        assert_eq!(m1.winner, &"A");  // A beats B
+        assert_eq!(m1.loser, &"B");
+
+        let m2 = cup.advance().unwrap();
+        assert_eq!(m2.winner, &"D");  // D beats C
+        assert_eq!(m2.loser, &"C");
+
+        let m3 = cup.advance().unwrap();
+        assert_eq!(m3.winner, &"A");  // A beats D
+        assert_eq!(m3.loser, &"D");
+
+        assert!(cup.is_finished());
+        assert_eq!(cup.winner(), Some(&"A"));
+    }
+
+    #[test]
+    fn stateful_resolver_remembers_calls() {
+        struct Counter {
+            calls: Cell<usize>,
+        }
+        impl MatchResolver<&str> for Counter {
+            fn resolve(&self, _first: &&str, _second: &&str) -> bool {
+                self.calls.set(self.calls.get() + 1);
+                true
+            }
+        }
+
+        let mut cup = Championship::new(vec!["A", "B"], Box::new(Counter { calls: Cell::new(0) }));
+        cup.advance().unwrap();
+        assert_eq!(cup.resolver.resolve(&"X", &"Y"), true); // still accessible
+    }
+
+    #[test]
+    fn generic_participant_type_works() {
+        let mut cup = Championship::new(vec![4u32, 2, 1, 3], Box::new(SeedAware));
+
+        let m1 = cup.advance().unwrap();
+        assert_eq!(m1.winner, &2); // lower seed wins: 2 beats 4
+        assert_eq!(m1.loser, &4);
+
+        let m2 = cup.advance().unwrap();
+        assert_eq!(m2.winner, &1); // 1 beats 3
+        assert_eq!(m2.loser, &3);
+
+        let m3 = cup.advance().unwrap();
+        assert_eq!(m3.winner, &1); // 1 beats 2
+        assert_eq!(m3.loser, &2);
+
+        assert_eq!(cup.winner(), Some(&1));
+    }
+
+    #[test]
+    fn round_names_for_known_sizes() {
+        struct AlwaysFirstU8;
+        impl MatchResolver<u8> for AlwaysFirstU8 {
+            fn resolve(&self, _first: &u8, _second: &u8) -> bool {
+                true
+            }
+        }
+
+        fn round_name_for(n: usize) -> Option<&'static str> {
+            Championship::new(vec![0u8; n], Box::new(AlwaysFirstU8)).round_name()
+        }
+
+        assert_eq!(round_name_for(32), Some("Round of 32"));
+        assert_eq!(round_name_for(16), Some("Round of 16"));
+        assert_eq!(round_name_for(8), Some("Quarter-finals"));
+        assert_eq!(round_name_for(4), Some("Semi-finals"));
+        assert_eq!(round_name_for(2), Some("Final"));
+    }
+
+    #[test]
+    fn finished_championship_returns_no_matches() {
+        let mut cup = Championship::new(vec!["A", "B"], Box::new(AlwaysFirst));
+        cup.advance().unwrap();
+        assert!(cup.is_finished());
+        assert!(cup.advance().is_none());
+        assert_eq!(cup.round_name(), None); // no active round once done
     }
 }
