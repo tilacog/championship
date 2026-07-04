@@ -108,6 +108,15 @@ impl<P> Championship<P> {
             _ => None,
         }
     }
+
+    /// Returns the two participants that will compete in the next match,
+    /// without advancing the tournament. Returns `None` if the next pairing
+    /// involves a bye or the tournament is finished.
+    pub fn next_match(&self) -> Option<(&P, &P)> {
+        let first = self.active.get(0).copied().flatten()?;
+        let second = self.active.get(1).copied().flatten()?;
+        Some((&self.participants[first], &self.participants[second]))
+    }
 }
 
 #[cfg(test)]
