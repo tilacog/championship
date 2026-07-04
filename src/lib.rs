@@ -2,6 +2,12 @@
 
 use std::collections::VecDeque;
 
+/// Resolves a single match between two participants.
+pub trait MatchResolver<P> {
+    /// Return `true` if `first` wins, `false` if `second` wins.
+    fn resolve(&self, first: &P, second: &P) -> bool;
+}
+
 /// One match and its result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Match<'a, P> {
@@ -17,12 +23,12 @@ pub struct Match<'a, P> {
 pub struct Championship<P> {
     participants: Vec<P>,
     active: VecDeque<usize>,
-    resolver: fn(&P, &P) -> bool,
+    resolver: Box<dyn MatchResolver<P>>,
     round_size: usize,
 }
 
 impl<P> Championship<P> {
-    pub fn new(participants: Vec<P>, resolver: fn(&P, &P) -> bool) -> Self {
+    pub fn new(participants: Vec<P>, resolver: Box<dyn MatchResolver<P>>) -> Self {
         let n = participants.len();
         assert!(n >= 2, "need at least two participants");
         assert!(n.is_power_of_two(), "participant count must be a power of two");
@@ -43,7 +49,7 @@ impl<P> Championship<P> {
         let round_name = self.round_name();
         let first = self.active.pop_front().unwrap();
         let second = self.active.pop_front().unwrap();
-        let (winner, loser) = if (self.resolver)(&self.participants[first], &self.participants[second]) {
+        let (winner, loser) = if self.resolver.resolve(&self.participants[first], &self.participants[second]) {
             (first, second)
         } else {
             (second, first)
@@ -87,9 +93,16 @@ mod tests {
 
     #[test]
     fn four_team_tournament_produces_champion() {
+        struct AlwaysSecond;
+        impl MatchResolver<&str> for AlwaysSecond {
+            fn resolve(&self, _first: &&str, _second: &&str) -> bool {
+                false
+            }
+        }
+
         let mut cup = Championship::new(
             vec!["Brazil", "France", "Argentina", "Germany"],
-            |_first, _second| false, // second participant always wins
+            Box::new(AlwaysSecond),
         );
 
         assert_eq!(cup.round_name(), Some("Semi-finals"));
@@ -118,7 +131,14 @@ mod tests {
 
     #[test]
     fn resolver_true_favors_first() {
-        let mut cup = Championship::new(vec!["A", "B"], |_, _| true);
+        struct AlwaysFirst;
+        impl MatchResolver<&str> for AlwaysFirst {
+            fn resolve(&self, _first: &&str, _second: &&str) -> bool {
+                true
+            }
+        }
+
+        let mut cup = Championship::new(vec!["A", "B"], Box::new(AlwaysFirst));
         let m = cup.advance().unwrap();
         assert_eq!(m.winner, &"A");
         assert_eq!(m.loser, &"B");
@@ -126,7 +146,14 @@ mod tests {
 
     #[test]
     fn resolver_false_favors_second() {
-        let mut cup = Championship::new(vec!["A", "B"], |_, _| false);
+        struct AlwaysSecond;
+        impl MatchResolver<&str> for AlwaysSecond {
+            fn resolve(&self, _first: &&str, _second: &&str) -> bool {
+                false
+            }
+        }
+
+        let mut cup = Championship::new(vec!["A", "B"], Box::new(AlwaysSecond));
         let m = cup.advance().unwrap();
         assert_eq!(m.winner, &"B");
         assert_eq!(m.loser, &"A");
