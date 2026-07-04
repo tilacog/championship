@@ -10,37 +10,42 @@ impl MatchResolver<&str> for RandomResolver {
 }
 
 fn main() {
-    // FIFA 2026 World Cup projected participants (48-team expanded format, realigned to a bracket).
-    // For the example we model the knockout bracket participants.
+    // FIFA 2026 World Cup projected knockout participants (48-team expanded format).
     let teams = vec![
-        // Pot 1 / group winners
-        "Argentina", "France", "Spain", "England", "Brazil", "Germany", "Netherlands", "Portugal",
-        "Belgium", "Italy", "Uruguay", "Croatia",
-        // Pot 2 / runners-up
-        "Denmark", "Mexico", "USA", "Switzerland", "Colombia", "Japan", "Morocco", "Senegal",
-        "Iran", "Ukraine", "Australia", "Serbia",
-        // Pot 3 / third-place qualifiers (knockout stage)
-        "Ecuador", "Canada", "South Korea", "Cameroon", "Ghana", "Poland", "Turkey", "Saudi Arabia",
+        // Group winners
+        "Argentina", "France", "Spain", "England", "Brazil", "Germany",
+        "Netherlands", "Portugal", "Belgium", "Italy", "Uruguay", "Croatia",
+        // Runners-up
+        "Denmark", "Mexico", "USA", "Switzerland", "Colombia", "Japan",
+        "Morocco", "Senegal", "Iran", "Ukraine", "Australia", "Serbia",
+        // Third-place qualifiers
+        "Ecuador", "Canada", "South Korea", "Cameroon", "Ghana", "Poland",
+        "Turkey", "Saudi Arabia",
     ];
 
     let mut cup = Championship::new(teams, Box::new(RandomResolver));
+    let mut last_round = "";
 
-    println!("=== FIFA 2026 Knockout Simulation ===\n");
+    println!("╔═══════════════════════════════════════════╗");
+    println!("║   FIFA 2026 World Cup Knockout Simulation ║");
+    println!("╚═══════════════════════════════════════════╝\n");
+
     while let Some(m) = cup.advance() {
+        let round = m.round_name.unwrap_or("Round");
+        if round != last_round {
+            if !last_round.is_empty() {
+                println!();
+            }
+            println!("{}", round);
+            println!("{}", "═".repeat(round.len()));
+            last_round = round;
+        }
+
         match m.loser {
-            Some(loser) => println!(
-                "{:8} | {:16} beat {:16}",
-                m.round_name.unwrap_or("Round"),
-                m.winner,
-                loser,
-            ),
-            None => println!(
-                "{:8} | {:16} gets a bye",
-                m.round_name.unwrap_or("Round"),
-                m.winner,
-            ),
+            Some(loser) => println!("  {:16} beats {}", m.winner, loser),
+            None => println!("  {:16} gets a bye", m.winner),
         }
     }
 
-    println!("\nFIFA 2026 Champion: {}", cup.winner().unwrap());
+    println!("\n🏆 FIFA 2026 Champion: {}\n", cup.winner().unwrap());
 }

@@ -25,31 +25,33 @@ fn run_tournament(
     teams: Vec<&'static str>,
     resolver: Box<dyn MatchResolver<&'static str>>,
 ) {
-    println!("\n=== {} ===", name);
+    println!("┌────────────────────────────────────────┐");
+    println!("│ {:38} │", name);
+    println!("└────────────────────────────────────────┘");
+
     let mut cup = Championship::new(teams, resolver);
+    let mut last_round = "";
 
     while let Some(m) = cup.advance() {
+        let round = m.round_name.unwrap_or("Round");
+        if round != last_round {
+            println!("\n{}", round);
+            println!("{}", "─".repeat(round.len()));
+            last_round = round;
+        }
+
         match m.loser {
-            Some(loser) => println!(
-                "{:8} | {:12} beat {:12}",
-                m.round_name.unwrap_or("Round"),
-                m.winner,
-                loser,
-            ),
-            None => println!(
-                "{:8} | {:12} gets a bye",
-                m.round_name.unwrap_or("Round"),
-                m.winner,
-            ),
+            Some(loser) => println!("  {:12} beats {}", m.winner, loser),
+            None => println!("  {:12} gets a bye", m.winner),
         }
     }
 
-    println!("Champion: {}", cup.winner().unwrap());
+    println!("\n🏆 Champion: {}\n", cup.winner().unwrap());
 }
 
 fn main() {
     run_tournament(
-        "Basic power-of-two bracket",
+        "Power-of-two bracket",
         vec![
             "Brazil",
             "France",
