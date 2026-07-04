@@ -12,20 +12,15 @@ fn main() {
         "Netherlands",
     ];
 
-    // Resolver: the participant with the lexicographically smaller name wins.
-    // Return 0 if `first` wins, 1 if `second` wins.
-    fn resolver(first: &&str, second: &&str) -> u8 {
-        if first < second { 0 } else { 1 }
-    }
+    // Lexicographically smaller name wins.
+    let mut world_cup = Championship::new(teams, |a, b| a < b);
 
-    let mut world_cup = Championship::new(teams, resolver).unwrap();
-
-    while !world_cup.is_finished() {
-        let round_name = world_cup.round_name().unwrap_or("Round");
-        let outcome = world_cup.advance_one_match().unwrap();
+    while let Some(m) = world_cup.advance() {
         println!(
-            "{:8} | {:12} vs {:12} => winner: {} (bit {})",
-            round_name, outcome.first, outcome.second, outcome.winner, outcome.winner_bit
+            "{:8} | {:12} beat {:12}",
+            m.round_name.unwrap_or("Round"),
+            m.winner,
+            m.loser,
         );
     }
 
