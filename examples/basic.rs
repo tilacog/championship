@@ -34,7 +34,7 @@ fn run_tournament<R: MatchResolver<&'static str>>(
     resolver: R,
 ) {
     println!("┌────────────────────────────────────────┐");
-    println!("│ {:38} │", name);
+    println!("│ {name:38} │");
     println!("└────────────────────────────────────────┘");
 
     let mut cup = Championship::new(Participants::new(teams).unwrap(), resolver);
@@ -43,23 +43,22 @@ fn run_tournament<R: MatchResolver<&'static str>>(
     while let Some(m) = cup.advance() {
         let round = m
             .round_name()
-            .map(|r| r.to_string())
-            .unwrap_or_else(|| "Round".to_string());
+            .map_or_else(|| "Round".to_string(), |r| r.to_string());
         if round != last_round {
             if !last_round.is_empty() {
                 println!();
             }
-            println!("{}", round);
+            println!("{round}");
             println!("{}", "─".repeat(round.len()));
             last_round = round;
         }
 
         match m {
             Match::Contest { winner, loser, .. } => {
-                println!("  {:12} beats {}", winner, loser);
+                println!("  {winner:12} beats {loser}");
             }
             Match::Bye { winner, .. } => {
-                println!("  {:12} gets a bye", winner);
+                println!("  {winner:12} gets a bye");
             }
         }
     }

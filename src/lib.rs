@@ -58,6 +58,7 @@ pub enum Match<'a, P> {
 
 impl<'a, P> Match<'a, P> {
     /// The participant that advanced.
+    #[must_use]
     pub fn winner(&self) -> &'a P {
         match self {
             Match::Contest { winner, .. } | Match::Bye { winner, .. } => winner,
@@ -65,6 +66,7 @@ impl<'a, P> Match<'a, P> {
     }
 
     /// The name of the round this match belongs to, if known.
+    #[must_use]
     pub fn round_name(&self) -> Option<RoundName> {
         match self {
             Match::Contest { round_name, .. } | Match::Bye { round_name, .. } => *round_name,
@@ -72,6 +74,7 @@ impl<'a, P> Match<'a, P> {
     }
 
     /// `true` if this match was a bye rather than a real contest.
+    #[must_use]
     pub fn is_bye(&self) -> bool {
         matches!(self, Match::Bye { .. })
     }
@@ -85,6 +88,7 @@ impl<P> Participants<P> {
     /// Create a participant list.
     ///
     /// Returns `None` if fewer than two participants are supplied.
+    #[must_use]
     pub fn new(participants: Vec<P>) -> Option<Self> {
         if participants.len() >= 2 {
             Some(Self(participants))
@@ -94,11 +98,13 @@ impl<P> Participants<P> {
     }
 
     /// Borrow the underlying slice.
+    #[must_use]
     pub fn as_slice(&self) -> &[P] {
         &self.0
     }
 
     /// Unwrap into the underlying vector.
+    #[must_use]
     pub fn into_vec(self) -> Vec<P> {
         self.0
     }
@@ -128,7 +134,6 @@ impl ParticipantIndex {
     fn new(index: usize) -> Self {
         Self(index)
     }
-
 }
 
 /// Single-elimination tournament.
@@ -172,6 +177,11 @@ where
     }
 
     /// Plays the next match.
+    ///
+    /// # Panics
+    ///
+    /// Panics if two byes are ever paired against each other, which can only
+    /// happen if the internal bracket state is corrupted.
     pub fn advance(&mut self) -> Option<Match<'_, P>> {
         if self.active.len() < 2 {
             return None;
@@ -242,10 +252,7 @@ where
     pub fn next_match(&self) -> Option<(&P, &P)> {
         let first = self.active.front().copied().flatten()?;
         let second = self.active.get(1).copied().flatten()?;
-        Some((
-            self.participants.get(first),
-            self.participants.get(second),
-        ))
+        Some((self.participants.get(first), self.participants.get(second)))
     }
 }
 
@@ -310,8 +317,7 @@ mod tests {
 
     #[test]
     fn smallest_tournament_produces_champion() {
-        let mut cup =
-            Championship::new(Participants::new(vec!["A", "B"]).unwrap(), AlwaysSecond);
+        let mut cup = Championship::new(Participants::new(vec!["A", "B"]).unwrap(), AlwaysSecond);
         let m = cup.advance().unwrap();
         assert!(matches!(
             m,
@@ -415,8 +421,10 @@ mod tests {
     #[test]
     fn three_team_tournament_produces_champion() {
         // 3 participants -> bracket of 4, 1 bye.
-        let mut cup =
-            Championship::new(Participants::new(vec!["A", "B", "C"]).unwrap(), AlwaysSecond);
+        let mut cup = Championship::new(
+            Participants::new(vec!["A", "B", "C"]).unwrap(),
+            AlwaysSecond,
+        );
 
         let m1 = cup.advance().unwrap();
         assert!(matches!(
@@ -480,8 +488,7 @@ mod tests {
 
     #[test]
     fn resolver_first_wins() {
-        let mut cup =
-            Championship::new(Participants::new(vec!["A", "B"]).unwrap(), AlwaysFirst);
+        let mut cup = Championship::new(Participants::new(vec!["A", "B"]).unwrap(), AlwaysFirst);
         let m = cup.advance().unwrap();
         assert!(matches!(
             m,
@@ -495,8 +502,7 @@ mod tests {
 
     #[test]
     fn resolver_second_wins() {
-        let mut cup =
-            Championship::new(Participants::new(vec!["A", "B"]).unwrap(), AlwaysSecond);
+        let mut cup = Championship::new(Participants::new(vec!["A", "B"]).unwrap(), AlwaysSecond);
         let m = cup.advance().unwrap();
         assert!(matches!(
             m,
@@ -583,10 +589,7 @@ mod tests {
 
     #[test]
     fn generic_participant_type_works() {
-        let mut cup = Championship::new(
-            Participants::new(vec![4u32, 2, 1, 3]).unwrap(),
-            SeedAware,
-        );
+        let mut cup = Championship::new(Participants::new(vec![4u32, 2, 1, 3]).unwrap(), SeedAware);
 
         let m1 = cup.advance().unwrap();
         assert!(matches!(
@@ -647,8 +650,7 @@ mod tests {
 
     #[test]
     fn finished_championship_returns_no_matches() {
-        let mut cup =
-            Championship::new(Participants::new(vec!["A", "B"]).unwrap(), AlwaysFirst);
+        let mut cup = Championship::new(Participants::new(vec!["A", "B"]).unwrap(), AlwaysFirst);
         cup.advance().unwrap();
         assert!(cup.is_finished());
         assert!(cup.advance().is_none());

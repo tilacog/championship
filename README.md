@@ -3,7 +3,7 @@
 Single-elimination tournament bracket in Rust.
 
 ```rust
-use championship::{Championship, Match, MatchResolver, Participants, Winner};
+use tiny_tourney::{Championship, Match, MatchResolver, Participants, Winner};
 
 #[derive(Debug, Clone)]
 struct Team {
@@ -31,8 +31,7 @@ let mut cup = Championship::new(Participants::new(teams).unwrap(), LowerSeedWins
 while let Some(m) = cup.advance() {
     let round = m
         .round_name()
-        .map(|r| r.to_string())
-        .unwrap_or_else(|| "Round".into());
+        .map_or_else(|| "Round".to_string(), |r| r.to_string());
 
     match m {
         Match::Contest { winner, loser, .. } => {

@@ -1,5 +1,5 @@
-use tiny_tourney::{Championship, Match, MatchResolver, Participants, Winner};
 use rand::Rng;
+use tiny_tourney::{Championship, Match, MatchResolver, Participants, Winner};
 
 struct RandomResolver;
 
@@ -17,14 +17,40 @@ fn main() {
     // FIFA 2026 World Cup projected knockout participants (48-team expanded format).
     let teams = vec![
         // Group winners
-        "Argentina", "France", "Spain", "England", "Brazil", "Germany",
-        "Netherlands", "Portugal", "Belgium", "Italy", "Uruguay", "Croatia",
+        "Argentina",
+        "France",
+        "Spain",
+        "England",
+        "Brazil",
+        "Germany",
+        "Netherlands",
+        "Portugal",
+        "Belgium",
+        "Italy",
+        "Uruguay",
+        "Croatia",
         // Runners-up
-        "Denmark", "Mexico", "USA", "Switzerland", "Colombia", "Japan",
-        "Morocco", "Senegal", "Iran", "Ukraine", "Australia", "Serbia",
+        "Denmark",
+        "Mexico",
+        "USA",
+        "Switzerland",
+        "Colombia",
+        "Japan",
+        "Morocco",
+        "Senegal",
+        "Iran",
+        "Ukraine",
+        "Australia",
+        "Serbia",
         // Third-place qualifiers
-        "Ecuador", "Canada", "South Korea", "Cameroon", "Ghana", "Poland",
-        "Turkey", "Saudi Arabia",
+        "Ecuador",
+        "Canada",
+        "South Korea",
+        "Cameroon",
+        "Ghana",
+        "Poland",
+        "Turkey",
+        "Saudi Arabia",
     ];
 
     let mut cup = Championship::new(Participants::new(teams).unwrap(), RandomResolver);
@@ -37,23 +63,22 @@ fn main() {
     while let Some(m) = cup.advance() {
         let round = m
             .round_name()
-            .map(|r| r.to_string())
-            .unwrap_or_else(|| "Round".to_string());
+            .map_or_else(|| "Round".to_string(), |r| r.to_string());
         if round != last_round {
             if !last_round.is_empty() {
                 println!();
             }
-            println!("{}", round);
+            println!("{round}");
             println!("{}", "═".repeat(round.len()));
             last_round = round;
         }
 
         match m {
             Match::Contest { winner, loser, .. } => {
-                println!("  {:16} beats {}", winner, loser);
+                println!("  {winner:16} beats {loser}");
             }
             Match::Bye { winner, .. } => {
-                println!("  {:16} gets a bye", winner);
+                println!("  {winner:16} gets a bye");
             }
         }
     }
