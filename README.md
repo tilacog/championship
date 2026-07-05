@@ -1,4 +1,4 @@
-# championship
+# tiny-tourney
 
 Single-elimination tournament bracket in Rust.
 

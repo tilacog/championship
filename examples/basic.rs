@@ -1,4 +1,4 @@
-use championship::{Championship, Match, MatchResolver, Participants, Winner};
+use tiny_tourney::{Championship, Match, MatchResolver, Participants, Winner};
 
 struct LexicographicResolver;
 
