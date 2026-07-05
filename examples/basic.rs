@@ -1,10 +1,14 @@
-use championship::{Championship, MatchResolver};
+use championship::{Championship, Match, MatchResolver, Participants, Winner};
 
 struct LexicographicResolver;
 
 impl MatchResolver<&str> for LexicographicResolver {
-    fn resolve(&self, first: &&str, second: &&str) -> bool {
-        first < second
+    fn resolve(&self, first: &&str, second: &&str) -> Winner {
+        if first < second {
+            Winner::First
+        } else {
+            Winner::Second
+        }
     }
 }
 
@@ -13,36 +17,50 @@ struct CoinFlipResolver {
 }
 
 impl MatchResolver<&str> for CoinFlipResolver {
-    fn resolve(&self, _first: &&str, _second: &&str) -> bool {
+    fn resolve(&self, _first: &&str, _second: &&str) -> Winner {
         let bit = self.next.get();
         self.next.set(1 - bit);
-        bit == 0
+        if bit == 0 {
+            Winner::First
+        } else {
+            Winner::Second
+        }
     }
 }
 
-fn run_tournament(
+fn run_tournament<R: MatchResolver<&'static str>>(
     name: &str,
     teams: Vec<&'static str>,
-    resolver: Box<dyn MatchResolver<&'static str>>,
+    resolver: R,
 ) {
     println!("┌────────────────────────────────────────┐");
     println!("│ {:38} │", name);
     println!("└────────────────────────────────────────┘");
 
-    let mut cup = Championship::new(teams, resolver);
-    let mut last_round = "";
+    let mut cup = Championship::new(Participants::new(teams).unwrap(), resolver);
+    let mut last_round = String::new();
 
     while let Some(m) = cup.advance() {
-        let round = m.round_name.unwrap_or("Round");
+        let round = m
+            .round_name()
+            .map(|r| r.to_string())
+            .unwrap_or_else(|| "Round".to_string());
         if round != last_round {
-            println!("\n{}", round);
+            if !last_round.is_empty() {
+                println!();
+            }
+            println!("{}", round);
             println!("{}", "─".repeat(round.len()));
             last_round = round;
         }
 
-        match m.loser {
-            Some(loser) => println!("  {:12} beats {}", m.winner, loser),
-            None => println!("  {:12} gets a bye", m.winner),
+        match m {
+            Match::Contest { winner, loser, .. } => {
+                println!("  {:12} beats {}", winner, loser);
+            }
+            Match::Bye { winner, .. } => {
+                println!("  {:12} gets a bye", winner);
+            }
         }
     }
 
@@ -62,14 +80,14 @@ fn main() {
             "England",
             "Netherlands",
         ],
-        Box::new(LexicographicResolver),
+        LexicographicResolver,
     );
 
     run_tournament(
         "Odd-sized bracket (6 teams)",
         vec!["A", "B", "C", "D", "E", "F"],
-        Box::new(CoinFlipResolver {
+        CoinFlipResolver {
             next: std::cell::Cell::new(0),
-        }),
+        },
     );
 }

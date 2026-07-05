@@ -1,11 +1,15 @@
-use championship::{Championship, MatchResolver};
+use championship::{Championship, Match, MatchResolver, Participants, Winner};
 use rand::Rng;
 
 struct RandomResolver;
 
 impl MatchResolver<&str> for RandomResolver {
-    fn resolve(&self, _first: &&str, _second: &&str) -> bool {
-        rand::rng().random_bool(0.5)
+    fn resolve(&self, _first: &&str, _second: &&str) -> Winner {
+        if rand::rng().random_bool(0.5) {
+            Winner::First
+        } else {
+            Winner::Second
+        }
     }
 }
 
@@ -23,15 +27,18 @@ fn main() {
         "Turkey", "Saudi Arabia",
     ];
 
-    let mut cup = Championship::new(teams, Box::new(RandomResolver));
-    let mut last_round = "";
+    let mut cup = Championship::new(Participants::new(teams).unwrap(), RandomResolver);
+    let mut last_round = String::new();
 
     println!("╔═══════════════════════════════════════════╗");
     println!("║   FIFA 2026 World Cup Knockout Simulation ║");
     println!("╚═══════════════════════════════════════════╝\n");
 
     while let Some(m) = cup.advance() {
-        let round = m.round_name.unwrap_or("Round");
+        let round = m
+            .round_name()
+            .map(|r| r.to_string())
+            .unwrap_or_else(|| "Round".to_string());
         if round != last_round {
             if !last_round.is_empty() {
                 println!();
@@ -41,9 +48,13 @@ fn main() {
             last_round = round;
         }
 
-        match m.loser {
-            Some(loser) => println!("  {:16} beats {}", m.winner, loser),
-            None => println!("  {:16} gets a bye", m.winner),
+        match m {
+            Match::Contest { winner, loser, .. } => {
+                println!("  {:16} beats {}", winner, loser);
+            }
+            Match::Bye { winner, .. } => {
+                println!("  {:16} gets a bye", winner);
+            }
         }
     }
 

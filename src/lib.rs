@@ -1,49 +1,165 @@
 //! A single-elimination championship.
 
 use std::collections::VecDeque;
+use std::fmt;
+
+/// The winner of a single match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Winner {
+    /// The first participant wins.
+    First,
+    /// The second participant wins.
+    Second,
+}
 
 /// Resolves a single match between two participants.
 pub trait MatchResolver<P> {
-    /// Return `true` if `first` wins, `false` if `second` wins.
-    fn resolve(&self, first: &P, second: &P) -> bool;
+    /// Return the winner of the match.
+    fn resolve(&self, first: &P, second: &P) -> Winner;
 }
 
-/// One match and its result.
+/// The name of a standard tournament round.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Match<'a, P> {
-    pub winner: &'a P,
-    pub loser: Option<&'a P>,
-    pub round_name: Option<&'static str>,
+pub enum RoundName {
+    RoundOf32,
+    RoundOf16,
+    QuarterFinals,
+    SemiFinals,
+    Final,
+}
+
+impl fmt::Display for RoundName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RoundName::RoundOf32 => write!(f, "Round of 32"),
+            RoundName::RoundOf16 => write!(f, "Round of 16"),
+            RoundName::QuarterFinals => write!(f, "Quarter-finals"),
+            RoundName::SemiFinals => write!(f, "Semi-finals"),
+            RoundName::Final => write!(f, "Final"),
+        }
+    }
+}
+
+/// The result of one bracket match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Match<'a, P> {
+    /// A real contest between two participants.
+    Contest {
+        winner: &'a P,
+        loser: &'a P,
+        round_name: Option<RoundName>,
+    },
+    /// A participant advances automatically (a bye).
+    Bye {
+        winner: &'a P,
+        round_name: Option<RoundName>,
+    },
+}
+
+impl<'a, P> Match<'a, P> {
+    /// The participant that advanced.
+    pub fn winner(&self) -> &'a P {
+        match self {
+            Match::Contest { winner, .. } | Match::Bye { winner, .. } => winner,
+        }
+    }
+
+    /// The name of the round this match belongs to, if known.
+    pub fn round_name(&self) -> Option<RoundName> {
+        match self {
+            Match::Contest { round_name, .. } | Match::Bye { round_name, .. } => *round_name,
+        }
+    }
+
+    /// `true` if this match was a bye rather than a real contest.
+    pub fn is_bye(&self) -> bool {
+        matches!(self, Match::Bye { .. })
+    }
+}
+
+/// A validated list of at least two participants.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Participants<P>(Vec<P>);
+
+impl<P> Participants<P> {
+    /// Create a participant list.
+    ///
+    /// Returns `None` if fewer than two participants are supplied.
+    pub fn new(participants: Vec<P>) -> Option<Self> {
+        if participants.len() >= 2 {
+            Some(Self(participants))
+        } else {
+            None
+        }
+    }
+
+    /// Borrow the underlying slice.
+    pub fn as_slice(&self) -> &[P] {
+        &self.0
+    }
+
+    /// Unwrap into the underlying vector.
+    pub fn into_vec(self) -> Vec<P> {
+        self.0
+    }
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn get(&self, index: ParticipantIndex) -> &P {
+        &self.0[index.0]
+    }
+}
+
+impl<P> TryFrom<Vec<P>> for Participants<P> {
+    type Error = ();
+
+    fn try_from(value: Vec<P>) -> Result<Self, Self::Error> {
+        Self::new(value).ok_or(())
+    }
+}
+
+/// Newtype for a valid index into [`Participants`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ParticipantIndex(usize);
+
+impl ParticipantIndex {
+    fn new(index: usize) -> Self {
+        Self(index)
+    }
+
 }
 
 /// Single-elimination tournament.
 ///
-/// `resolver` receives the two competitors and returns `true` if the first one
-/// wins, `false` if the second one wins. Participant count need not be a power
-/// of two; the bracket is padded with byes for the first `byes` participants
-/// (assumed to be the highest seeds).
-pub struct Championship<P> {
-    participants: Vec<P>,
-    active: VecDeque<Option<usize>>,
-    resolver: Box<dyn MatchResolver<P>>,
+/// `resolver` receives the two competitors and returns the winner. Participant
+/// count need not be a power of two; the bracket is padded with byes for the
+/// first `byes` participants (assumed to be the highest seeds).
+pub struct Championship<P, R: MatchResolver<P>> {
+    participants: Participants<P>,
+    active: VecDeque<Option<ParticipantIndex>>,
+    resolver: R,
     round_size: usize,
 }
 
-impl<P> Championship<P> {
-    pub fn new(participants: Vec<P>, resolver: Box<dyn MatchResolver<P>>) -> Self {
+impl<P, R> Championship<P, R>
+where
+    R: MatchResolver<P>,
+{
+    /// Create a new tournament from a validated participant list.
+    pub fn new(participants: Participants<P>, resolver: R) -> Self {
         let n = participants.len();
-        assert!(n >= 2, "need at least two participants");
-
         let bracket_size = n.next_power_of_two();
         let byes = bracket_size - n;
 
         let mut active = VecDeque::with_capacity(bracket_size);
         for i in 0..byes {
             active.push_back(None);
-            active.push_back(Some(i));
+            active.push_back(Some(ParticipantIndex::new(i)));
         }
         for i in byes..n {
-            active.push_back(Some(i));
+            active.push_back(Some(ParticipantIndex::new(i)));
         }
         debug_assert_eq!(active.len(), bracket_size);
 
@@ -67,10 +183,12 @@ impl<P> Championship<P> {
 
         let (winner, loser) = match (first, second) {
             (Some(a), Some(b)) => {
-                if self.resolver.resolve(&self.participants[a], &self.participants[b]) {
-                    (a, Some(b))
-                } else {
-                    (b, Some(a))
+                match self
+                    .resolver
+                    .resolve(self.participants.get(a), self.participants.get(b))
+                {
+                    Winner::First => (a, Some(b)),
+                    Winner::Second => (b, Some(a)),
                 }
             }
             (Some(a), None) | (None, Some(a)) => (a, None),
@@ -83,10 +201,17 @@ impl<P> Championship<P> {
             self.round_size = self.active.len();
         }
 
-        Some(Match {
-            winner: &self.participants[winner],
-            loser: loser.map(|i| &self.participants[i]),
-            round_name,
+        let winner_ref = self.participants.get(winner);
+        Some(match loser {
+            Some(loser_index) => Match::Contest {
+                winner: winner_ref,
+                loser: self.participants.get(loser_index),
+                round_name,
+            },
+            None => Match::Bye {
+                winner: winner_ref,
+                round_name,
+            },
         })
     }
 
@@ -95,16 +220,18 @@ impl<P> Championship<P> {
     }
 
     pub fn winner(&self) -> Option<&P> {
-        self.active.front().and_then(|opt| opt.map(|i| &self.participants[i]))
+        self.active
+            .front()
+            .and_then(|opt| opt.map(|i| self.participants.get(i)))
     }
 
-    pub fn round_name(&self) -> Option<&'static str> {
+    pub fn round_name(&self) -> Option<RoundName> {
         match self.round_size {
-            2 => Some("Final"),
-            4 => Some("Semi-finals"),
-            8 => Some("Quarter-finals"),
-            16 => Some("Round of 16"),
-            32 => Some("Round of 32"),
+            2 => Some(RoundName::Final),
+            4 => Some(RoundName::SemiFinals),
+            8 => Some(RoundName::QuarterFinals),
+            16 => Some(RoundName::RoundOf16),
+            32 => Some(RoundName::RoundOf32),
             _ => None,
         }
     }
@@ -113,9 +240,12 @@ impl<P> Championship<P> {
     /// without advancing the tournament. Returns `None` if the next pairing
     /// involves a bye or the tournament is finished.
     pub fn next_match(&self) -> Option<(&P, &P)> {
-        let first = self.active.get(0).copied().flatten()?;
+        let first = self.active.front().copied().flatten()?;
         let second = self.active.get(1).copied().flatten()?;
-        Some((&self.participants[first], &self.participants[second]))
+        Some((
+            self.participants.get(first),
+            self.participants.get(second),
+        ))
     }
 }
 
@@ -126,15 +256,15 @@ mod tests {
 
     struct AlwaysFirst;
     impl MatchResolver<&str> for AlwaysFirst {
-        fn resolve(&self, _first: &&str, _second: &&str) -> bool {
-            true
+        fn resolve(&self, _first: &&str, _second: &&str) -> Winner {
+            Winner::First
         }
     }
 
     struct AlwaysSecond;
     impl MatchResolver<&str> for AlwaysSecond {
-        fn resolve(&self, _first: &&str, _second: &&str) -> bool {
-            false
+        fn resolve(&self, _first: &&str, _second: &&str) -> Winner {
+            Winner::Second
         }
     }
 
@@ -149,36 +279,48 @@ mod tests {
         }
     }
     impl MatchResolver<&str> for Alternating {
-        fn resolve(&self, _first: &&str, _second: &&str) -> bool {
+        fn resolve(&self, _first: &&str, _second: &&str) -> Winner {
             let bit = self.next.get();
             self.next.set(1 - bit);
-            bit == 0
+            if bit == 0 {
+                Winner::First
+            } else {
+                Winner::Second
+            }
         }
     }
 
     struct SeedAware;
     impl MatchResolver<u32> for SeedAware {
-        fn resolve(&self, first: &u32, second: &u32) -> bool {
+        fn resolve(&self, first: &u32, second: &u32) -> Winner {
             // lower seed wins
-            first < second
+            if first < second {
+                Winner::First
+            } else {
+                Winner::Second
+            }
         }
     }
 
     #[test]
     fn rejects_too_few_participants() {
-        let result = std::panic::catch_unwind(|| {
-            Championship::new(vec!["only"], Box::new(AlwaysFirst))
-        });
-        assert!(result.is_err());
+        assert!(Participants::new(vec!["only"]).is_none());
+        assert!(Participants::<i32>::new(vec![]).is_none());
     }
 
     #[test]
     fn smallest_tournament_produces_champion() {
-        let mut cup = Championship::new(vec!["A", "B"], Box::new(AlwaysSecond));
+        let mut cup =
+            Championship::new(Participants::new(vec!["A", "B"]).unwrap(), AlwaysSecond);
         let m = cup.advance().unwrap();
-        assert_eq!(m.winner, &"B");
-        assert_eq!(m.loser, Some(&"A"));
-        assert_eq!(m.round_name, Some("Final"));
+        assert!(matches!(
+            m,
+            Match::Contest {
+                winner: &"B",
+                loser: &"A",
+                round_name: Some(RoundName::Final)
+            }
+        ));
         assert!(cup.is_finished());
         assert_eq!(cup.winner(), Some(&"B"));
         assert!(cup.advance().is_none());
@@ -187,28 +329,46 @@ mod tests {
     #[test]
     fn four_team_tournament_produces_champion() {
         let mut cup = Championship::new(
-            vec!["Brazil", "France", "Argentina", "Germany"],
-            Box::new(AlwaysSecond),
+            Participants::new(vec!["Brazil", "France", "Argentina", "Germany"]).unwrap(),
+            AlwaysSecond,
         );
 
-        assert_eq!(cup.round_name(), Some("Semi-finals"));
+        assert_eq!(cup.round_name(), Some(RoundName::SemiFinals));
 
         let m1 = cup.advance().unwrap();
-        assert_eq!(m1.winner, &"France");
-        assert_eq!(m1.loser, Some(&"Brazil"));
-        assert_eq!(m1.round_name, Some("Semi-finals"));
+        assert_eq!(m1.winner(), &"France");
+        assert!(matches!(
+            m1,
+            Match::Contest {
+                winner: &"France",
+                loser: &"Brazil",
+                round_name: Some(RoundName::SemiFinals)
+            }
+        ));
 
         let m2 = cup.advance().unwrap();
-        assert_eq!(m2.winner, &"Germany");
-        assert_eq!(m2.loser, Some(&"Argentina"));
-        assert_eq!(m2.round_name, Some("Semi-finals"));
+        assert_eq!(m2.winner(), &"Germany");
+        assert!(matches!(
+            m2,
+            Match::Contest {
+                winner: &"Germany",
+                loser: &"Argentina",
+                round_name: Some(RoundName::SemiFinals)
+            }
+        ));
 
-        assert_eq!(cup.round_name(), Some("Final"));
+        assert_eq!(cup.round_name(), Some(RoundName::Final));
 
         let m3 = cup.advance().unwrap();
-        assert_eq!(m3.winner, &"Germany");
-        assert_eq!(m3.loser, Some(&"France"));
-        assert_eq!(m3.round_name, Some("Final"));
+        assert_eq!(m3.winner(), &"Germany");
+        assert!(matches!(
+            m3,
+            Match::Contest {
+                winner: &"Germany",
+                loser: &"France",
+                round_name: Some(RoundName::Final)
+            }
+        ));
 
         assert!(cup.is_finished());
         assert_eq!(cup.winner(), Some(&"Germany"));
@@ -218,8 +378,8 @@ mod tests {
     #[test]
     fn five_team_tournament_uses_byes() {
         let mut cup = Championship::new(
-            vec!["A", "B", "C", "D", "E"],
-            Box::new(AlwaysFirst),
+            Participants::new(vec!["A", "B", "C", "D", "E"]).unwrap(),
+            AlwaysFirst,
         );
 
         // 5 participants -> bracket of 8, 3 byes for A, B, C.
@@ -227,12 +387,12 @@ mod tests {
         let mut real = 0;
         let mut seen = Vec::new();
         while let Some(m) = cup.advance() {
-            if m.loser.is_none() {
+            if m.is_bye() {
                 byes += 1;
             } else {
                 real += 1;
             }
-            seen.push(m.round_name);
+            seen.push(m.round_name());
         }
 
         assert_eq!(byes, 3);
@@ -240,13 +400,13 @@ mod tests {
         assert_eq!(
             seen,
             vec![
-                Some("Quarter-finals"),
-                Some("Quarter-finals"),
-                Some("Quarter-finals"),
-                Some("Quarter-finals"),
-                Some("Semi-finals"),
-                Some("Semi-finals"),
-                Some("Final"),
+                Some(RoundName::QuarterFinals),
+                Some(RoundName::QuarterFinals),
+                Some(RoundName::QuarterFinals),
+                Some(RoundName::QuarterFinals),
+                Some(RoundName::SemiFinals),
+                Some(RoundName::SemiFinals),
+                Some(RoundName::Final),
             ]
         );
         assert_eq!(cup.winner(), Some(&"A"));
@@ -255,22 +415,37 @@ mod tests {
     #[test]
     fn three_team_tournament_produces_champion() {
         // 3 participants -> bracket of 4, 1 bye.
-        let mut cup = Championship::new(vec!["A", "B", "C"], Box::new(AlwaysSecond));
+        let mut cup =
+            Championship::new(Participants::new(vec!["A", "B", "C"]).unwrap(), AlwaysSecond);
 
         let m1 = cup.advance().unwrap();
-        assert_eq!(m1.winner, &"A"); // A gets the bye
-        assert_eq!(m1.loser, None);
-        assert_eq!(m1.round_name, Some("Semi-finals"));
+        assert!(matches!(
+            m1,
+            Match::Bye {
+                winner: &"A",
+                round_name: Some(RoundName::SemiFinals)
+            }
+        ));
 
         let m2 = cup.advance().unwrap();
-        assert_eq!(m2.winner, &"C"); // C beats B
-        assert_eq!(m2.loser, Some(&"B"));
-        assert_eq!(m2.round_name, Some("Semi-finals"));
+        assert!(matches!(
+            m2,
+            Match::Contest {
+                winner: &"C",
+                loser: &"B",
+                round_name: Some(RoundName::SemiFinals)
+            }
+        ));
 
         let m3 = cup.advance().unwrap();
-        assert_eq!(m3.winner, &"C"); // C beats A
-        assert_eq!(m3.loser, Some(&"A"));
-        assert_eq!(m3.round_name, Some("Final"));
+        assert!(matches!(
+            m3,
+            Match::Contest {
+                winner: &"C",
+                loser: &"A",
+                round_name: Some(RoundName::Final)
+            }
+        ));
 
         assert!(cup.is_finished());
         assert_eq!(cup.winner(), Some(&"C"));
@@ -279,44 +454,58 @@ mod tests {
     #[test]
     fn eight_team_tournament_has_expected_round_names() {
         let mut cup = Championship::new(
-            vec!["A", "B", "C", "D", "E", "F", "G", "H"],
-            Box::new(AlwaysFirst),
+            Participants::new(vec!["A", "B", "C", "D", "E", "F", "G", "H"]).unwrap(),
+            AlwaysFirst,
         );
 
         let mut seen = Vec::new();
         while let Some(m) = cup.advance() {
-            seen.push(m.round_name);
+            seen.push(m.round_name());
         }
 
         assert_eq!(
             seen,
             vec![
-                Some("Quarter-finals"),
-                Some("Quarter-finals"),
-                Some("Quarter-finals"),
-                Some("Quarter-finals"),
-                Some("Semi-finals"),
-                Some("Semi-finals"),
-                Some("Final"),
+                Some(RoundName::QuarterFinals),
+                Some(RoundName::QuarterFinals),
+                Some(RoundName::QuarterFinals),
+                Some(RoundName::QuarterFinals),
+                Some(RoundName::SemiFinals),
+                Some(RoundName::SemiFinals),
+                Some(RoundName::Final),
             ]
         );
         assert_eq!(cup.winner(), Some(&"A"));
     }
 
     #[test]
-    fn resolver_true_favors_first() {
-        let mut cup = Championship::new(vec!["A", "B"], Box::new(AlwaysFirst));
+    fn resolver_first_wins() {
+        let mut cup =
+            Championship::new(Participants::new(vec!["A", "B"]).unwrap(), AlwaysFirst);
         let m = cup.advance().unwrap();
-        assert_eq!(m.winner, &"A");
-        assert_eq!(m.loser, Some(&"B"));
+        assert!(matches!(
+            m,
+            Match::Contest {
+                winner: &"A",
+                loser: &"B",
+                round_name: Some(RoundName::Final)
+            }
+        ));
     }
 
     #[test]
-    fn resolver_false_favors_second() {
-        let mut cup = Championship::new(vec!["A", "B"], Box::new(AlwaysSecond));
+    fn resolver_second_wins() {
+        let mut cup =
+            Championship::new(Participants::new(vec!["A", "B"]).unwrap(), AlwaysSecond);
         let m = cup.advance().unwrap();
-        assert_eq!(m.winner, &"B");
-        assert_eq!(m.loser, Some(&"A"));
+        assert!(matches!(
+            m,
+            Match::Contest {
+                winner: &"B",
+                loser: &"A",
+                round_name: Some(RoundName::Final)
+            }
+        ));
     }
 
     #[test]
@@ -324,21 +513,39 @@ mod tests {
         // 1st match: first wins, 2nd: second wins, 3rd: first wins, 4th: second wins
         // Bracket: A B C D with alternating bits produces A vs D final, A wins.
         let mut cup = Championship::new(
-            vec!["A", "B", "C", "D"],
-            Box::new(Alternating::new(0)),
+            Participants::new(vec!["A", "B", "C", "D"]).unwrap(),
+            Alternating::new(0),
         );
 
         let m1 = cup.advance().unwrap();
-        assert_eq!(m1.winner, &"A"); // A beats B
-        assert_eq!(m1.loser, Some(&"B"));
+        assert!(matches!(
+            m1,
+            Match::Contest {
+                winner: &"A",
+                loser: &"B",
+                round_name: Some(RoundName::SemiFinals)
+            }
+        ));
 
         let m2 = cup.advance().unwrap();
-        assert_eq!(m2.winner, &"D"); // D beats C
-        assert_eq!(m2.loser, Some(&"C"));
+        assert!(matches!(
+            m2,
+            Match::Contest {
+                winner: &"D",
+                loser: &"C",
+                round_name: Some(RoundName::SemiFinals)
+            }
+        ));
 
         let m3 = cup.advance().unwrap();
-        assert_eq!(m3.winner, &"A"); // A beats D
-        assert_eq!(m3.loser, Some(&"D"));
+        assert!(matches!(
+            m3,
+            Match::Contest {
+                winner: &"A",
+                loser: &"D",
+                round_name: Some(RoundName::Final)
+            }
+        ));
 
         assert!(cup.is_finished());
         assert_eq!(cup.winner(), Some(&"A"));
@@ -350,39 +557,66 @@ mod tests {
             calls: Cell<usize>,
         }
         impl MatchResolver<&str> for Counter {
-            fn resolve(&self, _first: &&str, _second: &&str) -> bool {
+            fn resolve(&self, _first: &&str, _second: &&str) -> Winner {
                 let call = self.calls.get();
                 self.calls.set(call + 1);
-                call % 2 == 0
+                if call.is_multiple_of(2) {
+                    Winner::First
+                } else {
+                    Winner::Second
+                }
             }
         }
 
-        // 1st call returns true (first wins), 2nd call returns false (second wins).
+        // 1st call returns first wins, 2nd call returns second wins.
         let mut cup = Championship::new(
-            vec!["A", "B", "C", "D"],
-            Box::new(Counter { calls: Cell::new(0) }),
+            Participants::new(vec!["A", "B", "C", "D"]).unwrap(),
+            Counter {
+                calls: Cell::new(0),
+            },
         );
         let m1 = cup.advance().unwrap();
-        assert_eq!(m1.winner, &"A"); // A beats B
+        assert_eq!(m1.winner(), &"A"); // A beats B
         let m2 = cup.advance().unwrap();
-        assert_eq!(m2.winner, &"D"); // D beats C (second wins on even call #1)
+        assert_eq!(m2.winner(), &"D"); // D beats C (second wins on even call #1)
     }
 
     #[test]
     fn generic_participant_type_works() {
-        let mut cup = Championship::new(vec![4u32, 2, 1, 3], Box::new(SeedAware));
+        let mut cup = Championship::new(
+            Participants::new(vec![4u32, 2, 1, 3]).unwrap(),
+            SeedAware,
+        );
 
         let m1 = cup.advance().unwrap();
-        assert_eq!(m1.winner, &2); // lower seed wins: 2 beats 4
-        assert_eq!(m1.loser, Some(&4));
+        assert!(matches!(
+            m1,
+            Match::Contest {
+                winner: &2,
+                loser: &4,
+                round_name: Some(RoundName::SemiFinals)
+            }
+        ));
 
         let m2 = cup.advance().unwrap();
-        assert_eq!(m2.winner, &1); // 1 beats 3
-        assert_eq!(m2.loser, Some(&3));
+        assert!(matches!(
+            m2,
+            Match::Contest {
+                winner: &1,
+                loser: &3,
+                round_name: Some(RoundName::SemiFinals)
+            }
+        ));
 
         let m3 = cup.advance().unwrap();
-        assert_eq!(m3.winner, &1); // 1 beats 2
-        assert_eq!(m3.loser, Some(&2));
+        assert!(matches!(
+            m3,
+            Match::Contest {
+                winner: &1,
+                loser: &2,
+                round_name: Some(RoundName::Final)
+            }
+        ));
 
         assert_eq!(cup.winner(), Some(&1));
     }
@@ -391,32 +625,41 @@ mod tests {
     fn round_names_for_known_sizes() {
         struct AlwaysFirstU8;
         impl MatchResolver<u8> for AlwaysFirstU8 {
-            fn resolve(&self, _first: &u8, _second: &u8) -> bool {
-                true
+            fn resolve(&self, _first: &u8, _second: &u8) -> Winner {
+                Winner::First
             }
         }
 
-        fn round_name_for(n: usize) -> Option<&'static str> {
-            Championship::new(vec![0u8; n], Box::new(AlwaysFirstU8)).round_name()
+        fn round_name_for(n: usize) -> Option<RoundName> {
+            Championship::new(Participants::new(vec![0u8; n]).unwrap(), AlwaysFirstU8).round_name()
         }
 
-        assert_eq!(round_name_for(32), Some("Round of 32"));
-        assert_eq!(round_name_for(16), Some("Round of 16"));
-        assert_eq!(round_name_for(8), Some("Quarter-finals"));
-        assert_eq!(round_name_for(4), Some("Semi-finals"));
-        assert_eq!(round_name_for(2), Some("Final"));
+        assert_eq!(round_name_for(32), Some(RoundName::RoundOf32));
+        assert_eq!(round_name_for(16), Some(RoundName::RoundOf16));
+        assert_eq!(round_name_for(8), Some(RoundName::QuarterFinals));
+        assert_eq!(round_name_for(4), Some(RoundName::SemiFinals));
+        assert_eq!(round_name_for(2), Some(RoundName::Final));
 
         // non-power-of-two counts pad up
-        assert_eq!(round_name_for(5), Some("Quarter-finals"));
-        assert_eq!(round_name_for(3), Some("Semi-finals"));
+        assert_eq!(round_name_for(5), Some(RoundName::QuarterFinals));
+        assert_eq!(round_name_for(3), Some(RoundName::SemiFinals));
     }
 
     #[test]
     fn finished_championship_returns_no_matches() {
-        let mut cup = Championship::new(vec!["A", "B"], Box::new(AlwaysFirst));
+        let mut cup =
+            Championship::new(Participants::new(vec!["A", "B"]).unwrap(), AlwaysFirst);
         cup.advance().unwrap();
         assert!(cup.is_finished());
         assert!(cup.advance().is_none());
         assert_eq!(cup.round_name(), None);
+    }
+
+    #[test]
+    fn participants_try_from_vec() {
+        let participants: Participants<&str> = vec!["A", "B"].try_into().unwrap();
+        assert_eq!(participants.as_slice(), &["A", "B"]);
+        let empty: Result<Participants<&str>, ()> = Vec::new().try_into();
+        assert!(empty.is_err());
     }
 }
